@@ -1,7 +1,7 @@
 const router = require('express').Router()
 const { apiRateLimit } = require('../middleware/rateLimit')
 
-// Before the rate limiter — infra health checks shouldn't ever be able to trip it.
+// Before the rate limiter, infra health checks shouldn't ever be able to trip it.
 router.get('/health', (req, res) => res.json({ status: 'ok' }))
 
 router.use(apiRateLimit)
@@ -18,5 +18,7 @@ router.use('/pms-docs', require('./pmsDocRoutes'))
 router.use('/notifications', require('./notificationRoutes'))
 router.use('/agents', require('./agentRoutes'))
 router.use('/audit-logs', require('./auditLogRoutes'))
+router.use('/onboarding-requests', require('./onboardingRequestRoutes'))
+router.use('/phone-sheet-template', require('./phoneSheetTemplateRoutes'))
 
 module.exports = router

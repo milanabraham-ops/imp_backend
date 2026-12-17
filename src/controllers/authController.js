@@ -24,6 +24,7 @@ function toPublicUser(user) {
     avatarUrl: user.avatarUrl || '',
     role: user.role || 'poc',
     mustChangePassword: Boolean(user.mustChangePassword),
+    betaMode: Boolean(user.betaMode),
   }
 }
 
@@ -82,6 +83,10 @@ exports.login = async (req, res, next) => {
 
     user.failedLoginAttempts = 0
     user.lockedUntil = null
+    // Beta mode deliberately never persists across a real login (see User.js's comment on the
+    // field), only here and in google() below, not refresh(), which just renews the same
+    // ongoing session rather than starting a new one.
+    user.betaMode = false
     await user.save()
 
     const session = await createSession(req, user)
@@ -113,8 +118,11 @@ exports.google = async (req, res, next) => {
       user = await User.findOne({ email: payload.email.toLowerCase() })
       if (!user) return res.status(403).json({ error: 'No account found for this email. Ask an admin to add you first.' })
       user.googleId = payload.sub
-      await user.save()
     }
+    // Same reset as the password-login path above, a real login (not refresh) always starts
+    // back in the real/production view, see User.js's comment on betaMode.
+    user.betaMode = false
+    await user.save()
 
     const session = await createSession(req, user)
     res.json(issueSession(res, user, session))
@@ -420,16 +428,31 @@ exports.resetPassword = async (req, res, next) => {
   }
 }
 
+// Avatar and betaMode are independent, optional fields here. A caller only ever sends the one
+// it's actually changing (ProfileMenu sends avatarUrl, the Beta toggle sends betaMode), not both
+// at once, so each is only validated/applied when present rather than requiring the full set.
 exports.updateMe = async (req, res, next) => {
   try {
-    const { avatarUrl } = req.body
-    if (typeof avatarUrl !== 'string') return res.status(400).json({ error: 'avatarUrl must be a string' })
-    const trimmed = avatarUrl.trim()
-    if (trimmed && !/^https?:\/\//i.test(trimmed)) {
-      return res.status(400).json({ error: 'avatarUrl must be a valid http(s) URL' })
+    const { avatarUrl, betaMode } = req.body
+    const update = {}
+
+    if (avatarUrl !== undefined) {
+      if (typeof avatarUrl !== 'string') return res.status(400).json({ error: 'avatarUrl must be a string' })
+      const trimmed = avatarUrl.trim()
+      if (trimmed && !/^https?:\/\//i.test(trimmed)) {
+        return res.status(400).json({ error: 'avatarUrl must be a valid http(s) URL' })
+      }
+      update.avatarUrl = trimmed
     }
 
-    const user = await User.findByIdAndUpdate(req.user._id, { avatarUrl: trimmed }, { new: true })
+    if (betaMode !== undefined) {
+      if (typeof betaMode !== 'boolean') return res.status(400).json({ error: 'betaMode must be a boolean' })
+      update.betaMode = betaMode
+    }
+
+    if (Object.keys(update).length === 0) return res.status(400).json({ error: 'Nothing to update' })
+
+    const user = await User.findByIdAndUpdate(req.user._id, update, { returnDocument: 'after' })
     if (!user) return res.status(404).json({ error: 'User not found' })
     res.json({ user: toPublicUser(user) })
   } catch (err) {

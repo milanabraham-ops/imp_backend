@@ -5,7 +5,7 @@ const { attachManualStatus } = require('../utils/manualStatus')
 const { normalizeStatus, statusEquals } = require('../utils/statusMatch')
 const { logAction } = require('../utils/auditLog')
 
-// Groups belong to the client relationship, same as submissions — only POC (own) or Admin (any)
+// Groups belong to the client relationship, same as submissions. Only POC (own) or Admin (any)
 // can create/rename/delete one. Specialist/QA get read-only visibility, same as their submission access.
 const OWNER_ROLES = ['poc', 'admin']
 
@@ -14,7 +14,7 @@ function uniqueValues(list, key) {
 }
 
 // Accepts the raw request value for expectedLocationCount and returns either a positive integer,
-// null (explicitly cleared), or undefined (not provided at all — leave existing value untouched).
+// null (explicitly cleared), or undefined (not provided at all, leave existing value untouched).
 // Throws a string error message on an invalid non-empty value.
 function parseExpectedLocationCount(raw) {
   if (raw === undefined) return undefined
@@ -34,7 +34,7 @@ function parseExpectedLocationCount(raw) {
 // lookup goes through normalizeStatus first.
 const STATUS_TIER = { '': 0, 'NOT TAKEN': 0, 'NOT STARTED': 0, 'IN PROGRESS': 1, QA: 2, COMPLETED: 3 }
 
-// On Hold carries no tier of its own — it's a pause on top of whichever stage it was paused
+// On Hold carries no tier of its own, it's a pause on top of whichever stage it was paused
 // from (statusBeforeHold), so the rollup treats a held location as still sitting at that stage.
 function tierOf(loc) {
   const status = normalizeStatus(loc.configurationStatus)
@@ -52,12 +52,12 @@ function rollupConfigurationStatus(locs) {
 }
 
 // Unlike Configuration Status, Account Onboarded is a property of the client account as a whole,
-// not each individual location — the account only goes through onboarding once. So once any one
+// not each individual location, the account only goes through onboarding once. So once any one
 // location has been closed out, the group stays "onboarded" from then on, even as further
 // locations are added later (they inherit the account's already-onboarded state).
 //
 // Blank stays blank: a location's own accountOnboarded is '' until someone actually sets it, and
-// the rollup mirrors that — it must not default every fresh group to "Open" just because nothing
+// the rollup mirrors that: it must not default every fresh group to "Open" just because nothing
 // is "Closed" yet, or every brand-new group would misleadingly read as already in onboarding.
 function rollupAccountOnboarded(locs) {
   if (locs.some((l) => statusEquals(l.accountOnboarded, 'CLOSED'))) return 'Closed'
@@ -66,10 +66,10 @@ function rollupAccountOnboarded(locs) {
 }
 
 // Integration is a separate tracking dimension from Configuration Status (see submissionController's
-// needsIntegration) — only locations with a non-CS-Voicestack environment and a PMS specified ever
+// needsIntegration). Only locations with a non-CS-Voicestack environment and a PMS specified ever
 // get an integrationStatus at all, so the rollup only ever considers those, not every location in
 // the group. A group with none of its locations needing integration has no rollup at all ('') and
-// is meant to be filtered out of the Integrations view entirely — see needsIntegration below.
+// is meant to be filtered out of the Integrations view entirely, see needsIntegration below.
 const INTEGRATION_STATUS_TIER = {
   'NEEDLE REQUEST (ONEAPI CRED)': 0,
   'ONEAPI SETUP & INTEGRATION PROCESS': 1,
@@ -103,7 +103,7 @@ exports.create = async (req, res, next) => {
       clientName,
       owner: req.user._id,
       expectedLocationCount,
-      isTestData: Boolean(req.user.isTestAccount),
+      isTestData: Boolean(req.user.isTestAccount || req.user.betaMode),
     })
     res.status(201).json(group)
 
@@ -121,11 +121,16 @@ exports.create = async (req, res, next) => {
   }
 }
 
+// ?scope=beta shows only Beta-tagged groups/locations (the app's Beta section); anything else
+// (including no scope at all) shows only real ones, the two are never mixed in the same board.
 exports.list = async (req, res, next) => {
   try {
     const isOwnerScoped = req.user.role === 'poc'
-    const groupFilter = isOwnerScoped ? { owner: req.user._id } : {}
-    const locationFilter = isOwnerScoped ? { owner: req.user._id, group: { $ne: null } } : { group: { $ne: null } }
+    const scopeFilter = req.query.scope === 'beta' ? { isTestData: true } : { isTestData: { $ne: true } }
+    const groupFilter = isOwnerScoped ? { owner: req.user._id, ...scopeFilter } : scopeFilter
+    const locationFilter = isOwnerScoped
+      ? { owner: req.user._id, group: { $ne: null }, ...scopeFilter }
+      : { group: { $ne: null }, ...scopeFilter }
 
     const groups = await Group.find(groupFilter).sort({ createdAt: -1 })
     const locations = await Submission.find(locationFilter)
@@ -145,7 +150,7 @@ exports.list = async (req, res, next) => {
       groups.map((g) => {
         const locs = byGroup.get(String(g._id)) || []
         const mostRecent = locs.reduce((latest, l) => (!latest || new Date(l.createdAt) > new Date(latest) ? l.createdAt : latest), null)
-        // Rolled up the same way as mostRecentLocationAt — drives the POC handover notification
+        // Rolled up the same way as mostRecentLocationAt, drives the POC handover notification
         // for grouped locations, since GET /submissions deliberately excludes them (group: null).
         const mostRecentHandover = locs.reduce(
           (latest, l) => (l.pocHandoverAt && (!latest || new Date(l.pocHandoverAt) > new Date(latest)) ? l.pocHandoverAt : latest),
@@ -165,7 +170,7 @@ exports.list = async (req, res, next) => {
           configurationStatus: rollupConfigurationStatus(locs),
           accountOnboarded: rollupAccountOnboarded(locs),
           // Integration is shown as its own separate double-pipeline (see IntegrationBoard/
-          // IntegrationGroupDetail on the frontend) — these fields drive that view only.
+          // IntegrationGroupDetail on the frontend), these fields drive that view only.
           needsIntegration: integrationLocs.length > 0,
           integrationLocationCount: integrationLocs.length,
           integrationStatus: rollupIntegrationStatus(locs),

@@ -1,6 +1,6 @@
 const { z } = require('zod')
 
-// Only checks shape/type here — the detailed complexity rules (uppercase/lowercase/number/
+// Only checks shape/type here. The detailed complexity rules (uppercase/lowercase/number/
 // special character) live in utils/passwordPolicy.js, which gives per-requirement error messages
 // instead of one generic Zod regex failure.
 const loginSchema = z.object({

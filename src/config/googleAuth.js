@@ -1,6 +1,6 @@
 const { google } = require('googleapis')
 
-// Shared by googleSheets.js and googleDrive.js — same service-account credentials, different
+// Shared by googleSheets.js and googleDrive.js, same service-account credentials, different
 // scopes depending on which API is being called.
 function buildGoogleAuth(scopes) {
   const email = process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL

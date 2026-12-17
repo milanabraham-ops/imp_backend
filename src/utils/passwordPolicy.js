@@ -1,13 +1,13 @@
 // Enforced specifically on the forced first-login change (the only place a user picks their
-// own password now that admin-created accounts all start on the same shared default) — strong
+// own password now that admin-created accounts all start on the same shared default), strong
 // enough that swapping the default for another easy-to-guess password isn't a real option.
 const MIN_LENGTH = 8
-// bcrypt silently truncates anything past 72 bytes — capping well under that (rather than at
+// bcrypt silently truncates anything past 72 bytes, capping well under that (rather than at
 // exactly 72) keeps the limit simple to explain and leaves headroom for multi-byte characters,
 // which take more than one byte each.
 const MAX_LENGTH = 128
 
-// Small, deliberately short blocklist — not a full breached-password database (that's a real
+// Small, deliberately short blocklist, not a full breached-password database (that's a real
 // external dependency, e.g. HaveIBeenPwned's API), just the obvious "technically passes every
 // other rule" cases: keyboard walks, the app's own name, and the shared admin-set default
 // itself, so a user "resetting" onto a slightly-modified default doesn't defeat the point of

@@ -37,7 +37,7 @@ exports.upload = async (req, res, next) => {
 }
 
 // Proxies a Drive-stored avatar back through our own origin so <img src> keeps working exactly
-// like it did against GridFS — Drive's own webViewLink is an HTML viewer page, not a raw image
+// like it did against GridFS. Drive's own webViewLink is an HTML viewer page, not a raw image
 // URL, so it can't be used directly as an <img> source.
 exports.stream = async (req, res, next) => {
   if (!(await isDriveConfigured())) return res.status(404).json({ error: 'File not found' })

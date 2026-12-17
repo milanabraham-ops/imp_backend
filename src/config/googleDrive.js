@@ -3,7 +3,7 @@ const { buildGoogleAuth } = require('./googleAuth')
 
 let cachedClient = null
 
-// Only the service-account credentials — the target Drive folder is admin-configured at runtime
+// Only the service-account credentials. The target Drive folder is admin-configured at runtime
 // via Settings (see services/driveUpload.js's isConfigured), not an env var, since swapping
 // drives shouldn't need a deploy. A client can be built with just credentials; which folder it
 // writes into is decided later, per-call.

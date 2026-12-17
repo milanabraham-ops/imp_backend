@@ -11,11 +11,11 @@
 // (Or set MONGO_URI in backend/.env.production.local / your shell and just run the two args.)
 //
 // Refuses to run if an admin already exists, so it can't be used to plant a second/rogue admin on
-// a database that's already bootstrapped — use the app's own Manage Access screen for that once
+// a database that's already bootstrapped. Use the app's own Manage Access screen for that once
 // the first admin can log in.
 //
 // Creates the account with the same shared default password ('12345678') and mustChangePassword
-// flag every admin-created account gets (see adminController.createUser) — log in once, you'll be
+// flag every admin-created account gets (see adminController.createUser). Log in once, you'll be
 // forced to set a real password immediately, same as any account an admin creates afterward.
 
 const path = require('path')
@@ -37,7 +37,7 @@ async function main() {
 
   const uri = process.env.MONGO_URI
   if (!uri) {
-    console.error('MONGO_URI is not set — point it at the production database before running this.')
+    console.error('MONGO_URI is not set. Point it at the production database before running this.')
     process.exitCode = 1
     return
   }

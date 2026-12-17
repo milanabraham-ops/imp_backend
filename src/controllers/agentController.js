@@ -1,8 +1,8 @@
 const User = require('../models/User')
 
-const STAFF_ROLES = ['qa', 'specialist', 'admin']
+const STAFF_ROLES = ['specialist', 'admin']
 
-// A lightweight, non-admin-only list of who's assignable to QA/configuration work — unlike
+// A lightweight, non-admin-only list of who's assignable to QA/configuration work. Unlike
 // GET /admin/users (admin-only, full account detail), this is just enough to populate a
 // "reassign to" dropdown, and stays in sync automatically as the admin adds/removes agents.
 exports.list = async (req, res, next) => {

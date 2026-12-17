@@ -1,4 +1,4 @@
-// Validates req.body against a Zod schema before the route handler runs — the handler can then
+// Validates req.body against a Zod schema before the route handler runs. The handler can then
 // trust req.body's shape/types completely instead of re-checking them itself. Never relies on
 // anything the frontend already validated; this is the actual enforcement point.
 function validateBody(schema) {

@@ -13,33 +13,24 @@ const { statusEquals, normalizeStatus } = require('../utils/statusMatch')
 const { notifyNewRequest, postToQaGroup, postToPocGroup } = require('../services/chatService')
 const { logAction } = require('../utils/auditLog')
 const { normalizePhoneNumber } = require('../utils/phoneNumber')
-const { parseCsv, parseCsvBoolean, splitCsvSections, mapTableRows } = require('../utils/csvParse')
+const { parseCsvLine, parseCsvBoolean, splitCsvSections, classifyAndMapTable } = require('../utils/csvParse')
 const XLSX = require('xlsx')
 
 // Roles that manage the client relationship itself (creating/deleting submissions and groups).
-// Specialist/QA only ever act on tracking fields of records that already exist.
+// Specialist only ever acts on tracking fields of records that already exist.
 const OWNER_ROLES = ['poc', 'admin']
-// QA can also pick up and perform configuration work themselves (same fields as specialist),
-// in addition to their own verification/onboarding sign-off, specialist cannot do QA's part.
-// Account Onboarded belongs to whoever is actually doing the account at the time (specialist
-// while configuring, QA during review), not just QA, so both can set it.
-// Integration work (hooking a location's PMS up to the phone system) has no specialist/QA split ,
-// anyone but a POC can pick one up, so both roles get the same two fields. forwardingNumbers and
-// forwardingNumberRequired are here too (not gated like the rest) purely so specialist/qa can reach
-// them through this same PATCH; a POC already can, since neither is ever stripped as a tracking
-// field for them (see stripTrackingFields) and admin gets everything regardless.
+// QA is done by a specialist too (merged role, no separate dedicated QA account type), so this
+// is the one tracking-field list covering both configuration AND review/sign-off, rather than
+// being split across two roles. Account Onboarded belongs to whoever is actually doing the
+// account at the time (specialist while configuring, specialist again during review), so it's in
+// this list rather than split out. Integration work (hooking a location's PMS up to the phone
+// system) has no separate split either, anyone but a POC can pick one up. forwardingNumbers,
+// forwardingNumberRequired, and numberPairs are here too (not gated like the rest) purely so
+// specialist can reach them through this same PATCH; a POC already can, since none of the three
+// is ever stripped as a tracking field for them (see stripTrackingFields) and admin gets
+// everything regardless.
 const TRACKING_FIELDS_BY_ROLE = {
   specialist: [
-    'configurationStatus',
-    'implementationSpecialist',
-    'accountOnboarded',
-    'statusBeforeHold',
-    'integrationStatus',
-    'integrationAgent',
-    'forwardingNumbers',
-    'forwardingNumberRequired',
-  ],
-  qa: [
     'configurationStatus',
     'implementationSpecialist',
     'accountOnboarded',
@@ -50,6 +41,7 @@ const TRACKING_FIELDS_BY_ROLE = {
     'integrationAgent',
     'forwardingNumbers',
     'forwardingNumberRequired',
+    'numberPairs',
   ],
 }
 const MANUAL_TRACKING_FIELDS = ['accountOnboarded', 'configurationStatus', 'implementationSpecialist']
@@ -197,16 +189,12 @@ function stripForeignOwnershipEdits(submission, updates, requesterName, requeste
     delete out.implementationSpecialist
   }
 
+  // Once a submission has been handed to QA, only its current reviewer (or admin) may move it
+  // further. Specialist and QA are the same merged role now, so this is just the ordinary
+  // ownership-by-name check, same as the specialist side uses before QA, nothing left unclaimed
+  // falls through, since `owner` is blank until someone actually takes the review.
   const owner = activeOwnerName(submission)
-  // Once a submission has been handed to QA, only qa/admin may ever move it further, never
-  // specialist, even if nobody has actually claimed the QA review yet (owner blank). The
-  // ownership-by-name check below only narrows *which* qa/admin once someone has claimed it; it
-  // was never meant to let a specialist jump straight to Completed just because it's unclaimed.
-  if (isInQaDomain(submission) && requesterRole === 'specialist') {
-    delete out.configurationStatus
-    delete out.accountOnboarded
-    delete out.statusBeforeHold
-  } else if (owner && !isMineName(owner, requesterName)) {
+  if (owner && !isMineName(owner, requesterName)) {
     delete out.configurationStatus
     delete out.accountOnboarded
     delete out.statusBeforeHold
@@ -444,13 +432,18 @@ exports.create = async (req, res, next) => {
     if (!OWNER_ROLES.includes(req.user.role)) return res.status(403).json({ error: 'Forbidden' })
 
     const body = stripTrackingFields(stripProtectedFields(req.body))
+    let group = null
     if (body.group) {
       const groupFilter = req.user.role === 'admin' ? { _id: body.group } : { _id: body.group, owner: req.user._id }
-      const group = await Group.findOne(groupFilter)
+      group = await Group.findOne(groupFilter)
       if (!group) return res.status(400).json({ error: 'Invalid group' })
     }
 
-    const createPayload = { ...body, owner: req.user._id, isTestData: Boolean(req.user.isTestAccount) }
+    // A location added to an existing group always inherits that group's own isTestData, not
+    // whatever the acting user's current betaMode happens to be, so a real group can never end
+    // up with a Beta-tagged location mixed in (or vice versa) just because of who added it.
+    const isTestData = group ? group.isTestData : Boolean(req.user.isTestAccount || req.user.betaMode)
+    const createPayload = { ...body, owner: req.user._id, isTestData }
     if (needsIntegration(body)) {
       createPayload.integrationStatus = 'Needle Request (OneApi Cred)'
       createPayload.integrationTicketCreatedAt = new Date()
@@ -492,7 +485,7 @@ exports.create = async (req, res, next) => {
     // POC's own edited message to their client-facing space, optional (only sent if they
     // actually wrote/kept one), separate from the fixed bot message to the QA/specialist group.
     if (req.body.pocMessage && req.body.pocMessage.trim()) {
-      postToPocGroup(req.body.pocMessage.trim()).catch((err) => {
+      postToPocGroup(req.body.pocMessage.trim(), submission.isTestData).catch((err) => {
         req.log.error({ err, submissionId: submission._id }, 'Failed to send new-request Chat message to POC group')
       })
     }
@@ -514,9 +507,12 @@ exports.create = async (req, res, next) => {
 // keep calling this with no params and get the exact same flat array as before. A future
 // non-kanban consumer (or a very large account) can ask for a page and gets back
 // {submissions, total, page, pageSize} instead.
+// ?scope=beta shows only Beta-tagged submissions (the app's Beta section); anything else
+// (including no scope at all) shows only real ones, the two are never mixed in the same board.
 exports.list = async (req, res, next) => {
   try {
-    const filter = req.user.role === 'poc' ? { owner: req.user._id, group: null } : {}
+    const scopeFilter = req.query.scope === 'beta' ? { isTestData: true } : { isTestData: { $ne: true } }
+    const filter = req.user.role === 'poc' ? { owner: req.user._id, group: null, ...scopeFilter } : scopeFilter
 
     if (req.query.page || req.query.pageSize) {
       const page = Math.max(1, parseInt(req.query.page, 10) || 1)
@@ -628,6 +624,13 @@ exports.update = async (req, res, next) => {
     const filter = req.user.role === 'poc' ? { _id: req.params.id, owner: req.user._id } : { _id: req.params.id }
     const submission = await Submission.findOne(filter)
     if (!submission) return res.status(404).json({ error: 'Submission not found' })
+    // Raw, as-stored snapshot for the conflict check below, taken alongside the hydrated copy
+    // above. A hydrated Mongoose document backfills schema defaults for any field missing from
+    // the stored document (e.g. an older submission that predates a newly added field), but
+    // .lean() does not, so comparing a hydrated "before" against a lean "current" would see that
+    // backfilled default as a phantom edit and falsely report a conflict on every such field.
+    // Keeping both sides of the comparison lean avoids that.
+    const beforeLean = await Submission.findOne(filter).lean()
 
     let updates = stripForeignOwnershipEdits(submission, fieldsForRole(req.user.role, req.body), req.user.name, req.user.role)
     updates = stripLockedPmsEdit(submission, updates, req.user._id)
@@ -687,7 +690,22 @@ exports.update = async (req, res, next) => {
     }
 
     const before = {}
-    for (const key of Object.keys(updates)) before[key] = submission[key]
+    for (const key of Object.keys(updates)) before[key] = beforeLean ? beforeLean[key] : undefined
+
+    // Someone else may have changed one of these exact fields between this request's read above
+    // and now (two tabs/people editing the same submission, or a flaky double-submit). Re-check
+    // right before writing so a stale save can't silently clobber it. Scoped to just the fields
+    // this request is actually changing, an unrelated concurrent edit to a different field (a POC
+    // editing intake data while a specialist edits tracking fields, say) is unaffected. Compared
+    // via JSON rather than a schema-wide version bump, since this document mixes POC-owned and
+    // specialist/QA-owned fields and a whole-document version would false-positive on exactly
+    // that kind of non-overlapping concurrent edit.
+    const current = await Submission.findById(submission._id).select(Object.keys(before).join(' ')).lean()
+    if (!current) return res.status(404).json({ error: 'Submission not found' })
+    const conflictField = Object.keys(before).find((key) => JSON.stringify(current[key]) !== JSON.stringify(before[key]))
+    if (conflictField) {
+      return res.status(409).json({ error: 'Someone already updated this. Reload and try again.' })
+    }
 
     Object.assign(submission, updates)
 
@@ -746,20 +764,26 @@ exports.update = async (req, res, next) => {
     if (updates.configurationStatus !== undefined) {
       const newStatus = normalizeStatus(updates.configurationStatus)
       if (newStatus === 'QA' && !req.body.isRecheck && req.body.qaHandoffMessage && req.body.qaHandoffMessage.trim()) {
-        postToQaGroup(req.body.qaHandoffMessage.trim()).catch((err) => req.log.error({ err, submissionId: submission._id }, 'Failed to notify QA team in Chat'))
+        postToQaGroup(req.body.qaHandoffMessage.trim(), submission.isTestData).catch((err) =>
+          req.log.error({ err, submissionId: submission._id }, 'Failed to notify QA team in Chat'),
+        )
         // Drives the "new QA request" notification badge/sound, a genuine handoff only (see the
         // qaHandoffMessage condition above), not QA resuming their own on-hold review or a recheck.
         submission.qaHandoffAt = new Date()
         submission.save().catch((err) => req.log.error({ err, submissionId: submission._id }, 'Failed to stamp qaHandoffAt'))
       } else if (newStatus === 'COMPLETED' && req.body.qaResultMessage && req.body.qaResultMessage.trim()) {
-        postToQaGroup(req.body.qaResultMessage.trim()).catch((err) => req.log.error({ err, submissionId: submission._id }, 'Failed to send QA result to Chat'))
+        postToQaGroup(req.body.qaResultMessage.trim(), submission.isTestData).catch((err) =>
+          req.log.error({ err, submissionId: submission._id }, 'Failed to send QA result to Chat'),
+        )
       }
     } else if (blockedWithFlags && req.body.qaResultMessage && req.body.qaResultMessage.trim()) {
       // Mirrors the completion post above, but for a review that got bounced back with an error or
       // an unanswered clarification instead of finishing (configurationStatus isn't in `updates` at
       // all here, the card stays in QA). Chat is the only place the specialist would actually see
       // this, the card gives no visible sign anything is flagged until they happen to reopen it.
-      postToQaGroup(req.body.qaResultMessage.trim()).catch((err) => req.log.error({ err, submissionId: submission._id }, 'Failed to send QA recheck note to Chat'))
+      postToQaGroup(req.body.qaResultMessage.trim(), submission.isTestData).catch((err) =>
+        req.log.error({ err, submissionId: submission._id }, 'Failed to send QA recheck note to Chat'),
+      )
     }
   } catch (err) {
     if (err.name === 'CastError') return res.status(400).json({ error: 'Invalid submission id' })
@@ -769,11 +793,12 @@ exports.update = async (req, res, next) => {
 }
 
 // A deliberate, separate step from marking Completed, QA may want to hold off telling the
-// client right away, and may go through one or more recheck rounds first. QA/admin only, same
-// as the rest of the QA-side actions.
+// client right away, and may go through one or more recheck rounds first. Specialist/admin only,
+// same as the rest of the QA-side actions (QA is done by a specialist, see
+// TRACKING_FIELDS_BY_ROLE above).
 exports.handover = async (req, res, next) => {
   try {
-    if (!['qa', 'admin'].includes(req.user.role)) return res.status(403).json({ error: 'Forbidden' })
+    if (!['specialist', 'admin'].includes(req.user.role)) return res.status(403).json({ error: 'Forbidden' })
 
     const message = (req.body.message || '').trim()
     if (!message) return res.status(400).json({ error: 'Message is required' })
@@ -807,7 +832,7 @@ exports.handover = async (req, res, next) => {
       .then((populated) => {
         const chatUserId = populated.owner?.chatUserId
         const toSend = chatUserId ? message.replace('<users/all>', `<users/${chatUserId}>`) : message
-        return postToPocGroup(toSend)
+        return postToPocGroup(toSend, submission.isTestData)
       })
       .catch((err) => req.log.error({ err, submissionId: submission._id }, 'Failed to send handover message to Chat'))
   } catch (err) {
@@ -819,7 +844,7 @@ exports.handover = async (req, res, next) => {
 // Same staff roster GET /agents draws from, @-mentions only ever resolve against these roles,
 // never a POC (a POC mentioning another POC makes no sense here, and there's no cross-POC
 // visibility to support it anyway).
-const MENTIONABLE_ROLES = ['qa', 'specialist', 'admin']
+const MENTIONABLE_ROLES = ['specialist', 'admin']
 
 // Matches "@Name" substrings in a comment's text against the staff roster and returns the
 // matched users' ids, for the comment's `mentions` array. Sorted longest-name-first so e.g.
@@ -836,7 +861,7 @@ async function resolveMentions(text) {
 }
 
 // A Sheets-comment-style discussion thread, anyone who can configure this account (specialist/
-// qa/admin) or the POC who owns it can post; everyone with access to the submission can read the
+// admin) or the POC who owns it can post; everyone with access to the submission can read the
 // whole log. Notification is thread-relative rather than tied to a fixed role: a staff post
 // always notifies the POC, while a POC's reply notifies whichever staff member posted most
 // recently (not necessarily the current specialist/qaAgent, since anyone on the team can weigh in).
@@ -846,7 +871,7 @@ exports.addComment = async (req, res, next) => {
     const submission = await Submission.findOne(filter)
     if (!submission) return res.status(404).json({ error: 'Submission not found' })
 
-    const isStaffAuthor = ['specialist', 'qa', 'admin'].includes(req.user.role)
+    const isStaffAuthor = ['specialist', 'admin'].includes(req.user.role)
     let notifyUserId = null
     if (isStaffAuthor) {
       notifyUserId = submission.owner
@@ -955,35 +980,53 @@ exports.deleteComment = async (req, res, next) => {
   }
 }
 
-// The primary template (frontend/public/phone-info-sheet-template.xlsx) is a two-tab workbook ,
-// Devices sheet, Agents sheet, see parseXlsxPhoneSheet below. A .csv upload is also still
-// accepted, laid out as the same two tables stacked vertically instead of tabs (a Devices header +
-// rows, one blank line, then an Agents header + rows), no column ever shared between the two, and
-// no Type column needed since which table a row belongs to is just which block it's in.
-const PHONE_SHEET_DEVICE_HEADERS = {
-  'device make': 'deviceMake',
-  'device model': 'deviceModel',
-  'mac address': 'mac',
-  mac: 'mac',
-  'serial number': 'serial',
-  serial: 'serial',
-  'ipui code': 'ipuiCode',
-  ipui: 'ipuiCode',
-  assignment: 'assignment',
-  extension: 'extension',
-  'hot desking': 'hotDesking',
+// Best-effort, template-agnostic phone sheet detection: rather than requiring an exact tab
+// name/position or exact header text (the old template.xlsx assumption), every table/tab in the
+// uploaded file is scored against both keyword sets below and classified as whichever it looks
+// more like (devices or agents are the only two things this feature does anything with). A column
+// whose header doesn't fuzzy-match anything gets one more chance via content-sniffing (a MAC
+// address or email shape) before being dropped. Nothing here is exact-accuracy critical, this is
+// read-only reference data (see phoneSheetDeviceSchema's comment in Submission.js), so a missed or
+// skipped column just means that one field stays blank, not a hard failure.
+const DEVICE_FIELD_KEYWORDS = {
+  deviceMake: ['make', 'manufacturer', 'brand'],
+  deviceModel: ['model'],
+  mac: ['mac'],
+  serial: ['serial'],
+  ipuiCode: ['ipui'],
+  assignment: ['assign'],
+  extension: ['ext'],
+  hotDesking: ['hot desk', 'hotdesk', 'hot-desk'],
 }
-const PHONE_SHEET_AGENT_HEADERS = {
-  'agent name': 'name',
-  name: 'name',
-  'agent email': 'email',
-  email: 'email',
-  'admin user': 'isAdminUser',
-  extension: 'extension',
-  'hot desking user': 'hotDeskingUser',
-  'fax access': 'faxAccess',
+const AGENT_FIELD_KEYWORDS = {
+  name: ['name'],
+  email: ['email', 'e-mail'],
+  isAdminUser: ['admin'],
+  extension: ['ext'],
+  hotDeskingUser: ['hot desk', 'hotdesk', 'hot-desk'],
+  faxAccess: ['fax'],
+  ringGroup: ['ring group', 'ring-group', 'ringgroup'],
+  svm: ['svm'],
 }
-const PHONE_SHEET_BOOLEAN_FIELDS = new Set(['hotDesking', 'isAdminUser', 'hotDeskingUser', 'faxAccess'])
+// The Call Flow tab isn't a list of records like Devices/Agents, just one (or a few, if someone
+// splits it by day) free-text row per column, joined back into a single block per field below.
+const CALL_FLOW_FIELD_KEYWORDS = {
+  businessHours: ['business hour'],
+  afterHours: ['after hour'],
+  additional: ['additional', 'lunch', 'holiday'],
+}
+const PHONE_SHEET_BOOLEAN_FIELDS = new Set(['hotDesking', 'isAdminUser', 'hotDeskingUser', 'faxAccess', 'svm'])
+
+// Only unambiguous-enough shapes to sniff safely, a MAC address or email is distinctive, a
+// device model/serial number isn't, so those still rely entirely on the header keyword match.
+const MAC_SNIFFER = { field: 'mac', test: (v) => /^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$/i.test(v) }
+const EMAIL_SNIFFER = { field: 'email', test: (v) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) }
+
+const PHONE_SHEET_TABLE_SPECS = [
+  { type: 'devices', fieldKeywords: DEVICE_FIELD_KEYWORDS, sniffers: [MAC_SNIFFER] },
+  { type: 'agents', fieldKeywords: AGENT_FIELD_KEYWORDS, sniffers: [EMAIL_SNIFFER] },
+  { type: 'callFlow', fieldKeywords: CALL_FLOW_FIELD_KEYWORDS },
+]
 
 function coerceBooleans(row) {
   const out = { ...row }
@@ -993,30 +1036,77 @@ function coerceBooleans(row) {
   return out
 }
 
-function parsePhoneSheetCsv(buffer) {
-  const [devicesBlock, agentsBlock] = splitCsvSections(buffer.toString('utf8'))
-  const devices = devicesBlock ? parseCsv(devicesBlock, PHONE_SHEET_DEVICE_HEADERS).map(coerceBooleans) : []
-  const agents = agentsBlock ? parseCsv(agentsBlock, PHONE_SHEET_AGENT_HEADERS).map(coerceBooleans) : []
-  return { devices, agents }
+function joinColumn(rows, field) {
+  return rows
+    .map((r) => r[field])
+    .filter(Boolean)
+    .join('\n')
 }
 
-// The .xlsx counterpart to the CSV template, a proper two-tab workbook (Devices sheet, Agents
-// sheet) instead of the blank-line-separated stack, since a real spreadsheet already has tabs for
-// exactly this. Sheet lookup is by name (case-insensitive) with a positional fallback (1st/2nd
-// sheet) in case someone renamed a tab. sheet_to_json({header: 1}) returns each row as a plain
-// array of cells, same shape parseCsvLine produces, so it goes through the same mapTableRows the
-// CSV path uses, one set of header-name rules for both formats.
+function agentLabel(agent) {
+  return agent.extension ? `${agent.name || 'Unnamed'} - ext ${agent.extension}` : agent.name || 'Unnamed'
+}
+
+// Classifies and parses every block/tab in the file independently rather than assuming a fixed
+// count, order, or name, a block that doesn't look like devices, agents, or call flow is just
+// ignored. hotDesking/callFlow/afterHoursCondition/svmUsers are a convenience autofill derived
+// from whichever of those sections actually showed up in this particular upload, each key is
+// only present at all when its source section was, so a devices-only file (no Agents/Call Flow
+// tab) never blanks out text the reviewer already typed in by hand; everything it does fill in
+// stays a normal editable field afterward either way.
+function collectPhoneSheetTables(tables) {
+  const devices = []
+  const agents = []
+  const callFlowRows = []
+  for (const rows of tables) {
+    const result = classifyAndMapTable(rows, PHONE_SHEET_TABLE_SPECS)
+    if (!result) continue
+    if (result.type === 'callFlow') {
+      callFlowRows.push(...result.rows)
+      continue
+    }
+    const target = result.type === 'devices' ? devices : agents
+    target.push(...result.rows.map(coerceBooleans))
+  }
+
+  const out = { devices, agents }
+
+  if (agents.length > 0) {
+    const hotDeskingNames = agents.filter((a) => a.hotDeskingUser).map(agentLabel)
+    out.hotDesking = hotDeskingNames.length ? hotDeskingNames.join(', ') : 'NIL'
+    out.svmUsers = agents.filter((a) => a.svm).map(agentLabel).join(', ')
+  }
+
+  if (callFlowRows.length > 0) {
+    out.callFlow = joinColumn(callFlowRows, 'businessHours')
+    out.afterHoursCondition = joinColumn(callFlowRows, 'afterHours')
+    out.additionalCallFlow = joinColumn(callFlowRows, 'additional')
+  }
+
+  return out
+}
+
+// A .csv upload lays out however many tables the sheet has stacked vertically, separated by blank
+// lines, each with its own header row, no fixed count or order required.
+function parsePhoneSheetCsv(buffer) {
+  const blocks = splitCsvSections(buffer.toString('utf8'))
+  const tables = blocks.map((block) =>
+    block
+      .split(/\r\n|\n|\r/)
+      .filter((l) => l.trim() !== '')
+      .map(parseCsvLine),
+  )
+  return collectPhoneSheetTables(tables)
+}
+
+// The .xlsx counterpart: every tab in the workbook is a candidate table, whatever it's named and
+// in whatever order, since classification is by actual header content, not sheet name/position.
 function parseXlsxPhoneSheet(buffer) {
   const workbook = XLSX.read(buffer, { type: 'buffer' })
-  const findSheet = (name, fallbackIndex) => {
-    const sheetName = workbook.SheetNames.find((n) => n.trim().toLowerCase() === name) || workbook.SheetNames[fallbackIndex]
-    return sheetName ? workbook.Sheets[sheetName] : null
-  }
-  const toRows = (sheet) => (sheet ? XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '', blankrows: false }) : [])
-
-  const devices = mapTableRows(toRows(findSheet('devices', 0)), PHONE_SHEET_DEVICE_HEADERS).map(coerceBooleans)
-  const agents = mapTableRows(toRows(findSheet('agents', 1)), PHONE_SHEET_AGENT_HEADERS).map(coerceBooleans)
-  return { devices, agents }
+  const tables = workbook.SheetNames.map((name) =>
+    XLSX.utils.sheet_to_json(workbook.Sheets[name], { header: 1, defval: '', blankrows: false }),
+  )
+  return collectPhoneSheetTables(tables)
 }
 
 function parsePhoneSheetFile(file) {
@@ -1048,9 +1138,16 @@ exports.uploadPhoneSheet = async (req, res, next) => {
     const submission = await Submission.findOne(filter)
     if (!submission) return res.status(404).json({ error: 'Submission not found' })
 
-    const { devices, agents } = parsePhoneSheetFile(req.file)
+    const { devices, agents, hotDesking, callFlow, afterHoursCondition, additionalCallFlow, svmUsers } = parsePhoneSheetFile(req.file)
     submission.phoneSheetDevices = devices
     submission.phoneSheetAgents = agents
+    // Conditional, unlike the two full-replacement arrays above, see collectPhoneSheetTables'
+    // comment for why each of these is only ever set when its own source section was present.
+    if (hotDesking !== undefined) submission.hotDesking = hotDesking
+    if (callFlow !== undefined) submission.callFlow = callFlow
+    if (afterHoursCondition !== undefined) submission.afterHoursCondition = afterHoursCondition
+    if (additionalCallFlow !== undefined) submission.additionalCallFlow = additionalCallFlow
+    if (svmUsers !== undefined && submission.ringGroups?.length) submission.ringGroups[0].svmUsers = svmUsers
     await submission.save()
     res.json(submission)
 

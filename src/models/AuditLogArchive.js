@@ -1,7 +1,7 @@
 const { Schema, model } = require('mongoose')
 
 // Cold storage for audit-log entries that fell outside the live retention window (see
-// utils/auditLogRetention.js) — same shape as AuditLog itself (including its original _id, so an
+// utils/auditLogRetention.js), same shape as AuditLog itself (including its original _id, so an
 // entry's identity survives the move) plus archivedAt. Never pruned itself; if this needs its own
 // cleanup one day that's a deliberate separate decision, not a side effect of shortening the live
 // window.

@@ -1,5 +1,5 @@
 // Configuration Status and Account Onboarded are free-text dropdown cells the implementation team
-// edits directly in the Sheet — the exact casing they type (QA, qa, Qa, Closed, CLOSED, ...) can
+// edits directly in the Sheet. The exact casing they type (QA, qa, Qa, Closed, CLOSED, ...) can
 // vary and isn't meaningful, only the letters are. Every comparison against these two fields
 // anywhere in the app should go through here rather than a raw === so casing never matters.
 function normalizeStatus(value) {

@@ -11,7 +11,7 @@ function rangeStart(range) {
   return d
 }
 
-// Same inclusive-end-of-day shape as auditLogController's buildFilter — startDate/endDate are
+// Same inclusive-end-of-day shape as auditLogController's buildFilter. startDate/endDate are
 // YYYY-MM-DD, and the end date is treated as covering the whole day, not midnight at its start.
 // Returns null unless BOTH are present and valid, so a half-filled custom range falls back to
 // the named `range` bucket rather than silently querying an unbounded/one-sided window.
@@ -26,7 +26,7 @@ function parseCustomRange(query) {
 }
 
 // Shared by exports.get and exports.exportCsv so the CSV export's underlying data always matches
-// exactly what the charts were built from — a named range (week/month/quarter/year/all) unless a
+// exactly what the charts were built from. A named range (week/month/quarter/year/all) unless a
 // full startDate+endDate pair is given, in which case it overrides the named range entirely.
 function buildDateFilter(req) {
   const range = ['week', 'month', 'quarter', 'year'].includes(req.query.range) ? req.query.range : 'all'
@@ -40,7 +40,7 @@ function buildDateFilter(req) {
   return { range, custom, filter }
 }
 
-// What the client should be told was actually applied — 'custom' with the echoed start/end when
+// What the client should be told was actually applied, 'custom' with the echoed start/end when
 // a custom window overrode the named range, otherwise just the named range (startDate/endDate
 // left null so the shape is consistent either way).
 function rangeMeta(range, custom, req) {
@@ -58,7 +58,7 @@ function csvRow(fields) {
 }
 
 // Mirrors the Sheet's own Configuration Status dropdown (Not Taken / Not Started / In Progress /
-// On Hold / QA / Completed) — anything unrecognized (blank, or literally "Not Taken") falls back
+// On Hold / QA / Completed). Anything unrecognized (blank, or literally "Not Taken") falls back
 // to "Not Taken" rather than a silent 4th bucket, so old and new data classify the same way.
 function statusBucket(status) {
   const s = normalizeStatus(status)
@@ -93,11 +93,11 @@ function monthKey(date) {
 
 // Builds a fixed, ordered set of trend buckets, sized to the range so the bar count stays
 // readable (7 daily bars for a week, up to 13 weekly bars for a quarter, etc). For 'all', only
-// the most recent 12 months are plotted — older activity is still counted in every other stat,
+// the most recent 12 months are plotted, older activity is still counted in every other stat,
 // just not drawn as its own bar, so `truncated` is surfaced rather than hidden.
 //
 // `rangeOrCustom` is either one of the named range strings (week/month/quarter/year/anything
-// else treated as 'all' — unchanged behavior, buckets end "now") or a `{start, end}` object for
+// else treated as 'all', unchanged behavior, buckets end "now") or a `{start, end}` object for
 // a custom date window, in which case granularity is picked from the actual span (<=31 days:
 // daily, <=180 days: weekly, more: monthly) and buckets end at `end` rather than "now".
 function buildTrend(docs, rangeOrCustom) {
@@ -164,7 +164,7 @@ function buildTrend(docs, rangeOrCustom) {
   return { truncated, points: buckets.map((b) => ({ label: b.label, count: counts.get(b.key) })) }
 }
 
-// An "account" is the client relationship, not the individual location — a Group with several
+// An "account" is the client relationship, not the individual location. A Group with several
 // locations counts as one account, same as the Dashboard's own uniqueAccounts calc; a standalone
 // Submission (no group) is its own account. "Locations" (docs.length) counts every Submission.
 function accountsCount(docs) {
@@ -187,7 +187,7 @@ function statusBreakdown(docs) {
   return order.map((status) => ({ status, count: counts.get(status) }))
 }
 
-// Market is a nominal category (matches Submission's own enum) — no natural order, unlike
+// Market is a nominal category (matches Submission's own enum), no natural order, unlike
 // Configuration Status, so this is a plain count breakdown rather than a funnel.
 const MARKETS = ['Dental', 'Ophthalmology', 'Physiotherapy', 'Veterinary']
 
@@ -200,7 +200,7 @@ function marketBreakdown(docs) {
 }
 
 // Leaderboard rows for a name-keyed field (implementationSpecialist / qaAgent / poc). Sorted desc,
-// capped at 10 for chart legibility — `omitted` says how many more exist so nothing is silently
+// capped at 10 for chart legibility. `omitted` says how many more exist so nothing is silently
 // dropped from view.
 function leaderboard(docs, field, extra) {
   const byName = new Map()
@@ -220,7 +220,7 @@ function leaderboard(docs, field, extra) {
 }
 
 // Two-series radar: "You" vs "Team Average", each axis independently scaled so the larger of the
-// two hits 100 — keeps the shape meaningful without needing a shared absolute scale across axes
+// two hits 100, keeps the shape meaningful without needing a shared absolute scale across axes
 // that measure very different things (a count vs a percentage vs an inverted day-count).
 function buildYouVsTeamRadar(axes, youValues, teamValues) {
   const scaled = axes.map((axis, i) => {
@@ -305,7 +305,7 @@ exports.get = async (req, res, next) => {
           status: statusBreakdown(mineDocs),
           market: marketBreakdown(mineDocs),
         },
-        // Org-wide, so a POC can see how their own volume stacks up against every other POC —
+        // Org-wide, so a POC can see how their own volume stacks up against every other POC,
         // keyed on the free-text `poc` field (the named point-of-contact), not the `owner` account.
         othersLeaderboard: leaderboard(docs, 'poc'),
       })
@@ -357,37 +357,42 @@ exports.get = async (req, res, next) => {
             teamDocs.length ? (teamCompleted.length / teamDocs.length) * 100 : 0,
           ],
         ),
+        // QA is done by a specialist (merged role, no separate dedicated QA account type, see
+        // TRACKING_FIELDS_BY_ROLE in submissionController), so a specialist's own review activity
+        // is surfaced here too, nested rather than replacing the configuring stats above.
+        qa: buildQaStats(docs, req, trendArg),
       })
     }
-
-    // qa
-    const mineDocs = docs.filter((d) => isMineName(d.qaAgent, req.user.name))
-    const mineCompleted = mineDocs.filter((d) => normalizeStatus(d.configurationStatus) === 'COMPLETED')
-
-    const teamDocs = docs.filter((d) => (d.qaAgent || '').trim())
-    const teamCompleted = teamDocs.filter((d) => normalizeStatus(d.configurationStatus) === 'COMPLETED')
-    const activeQA = new Set(teamDocs.map((d) => d.qaAgent.trim().toLowerCase())).size
-
-    res.json({
-      role: 'qa',
-      ...rangeMeta(range, custom, req),
-      mine: { reviewed: mineDocs.length, accounts: accountsCount(mineDocs), completed: mineCompleted.length, trend: buildTrend(mineDocs, trendArg) },
-      team: {
-        reviewed: teamDocs.length,
-        accounts: accountsCount(teamDocs),
-        completed: teamCompleted.length,
-        activeReviewers: activeQA,
-        avgReviewedPerPerson: activeQA ? Math.round((teamDocs.length / activeQA) * 10) / 10 : 0,
-        leaderboard: leaderboard(teamDocs, 'qaAgent'),
-      },
-      radar: buildYouVsTeamRadar(
-        ['Volume', 'Completion Rate'],
-        [mineDocs.length, mineDocs.length ? (mineCompleted.length / mineDocs.length) * 100 : 0],
-        [activeQA ? teamDocs.length / activeQA : 0, teamDocs.length ? (teamCompleted.length / teamDocs.length) * 100 : 0],
-      ),
-    })
   } catch (err) {
     next(err)
+  }
+}
+
+// Reviewing-side stats, nested under the 'specialist' response's `qa` key above, pulled out into
+// its own function just to keep that nesting readable.
+function buildQaStats(docs, req, trendArg) {
+  const mineDocs = docs.filter((d) => isMineName(d.qaAgent, req.user.name))
+  const mineCompleted = mineDocs.filter((d) => normalizeStatus(d.configurationStatus) === 'COMPLETED')
+
+  const teamDocs = docs.filter((d) => (d.qaAgent || '').trim())
+  const teamCompleted = teamDocs.filter((d) => normalizeStatus(d.configurationStatus) === 'COMPLETED')
+  const activeQA = new Set(teamDocs.map((d) => d.qaAgent.trim().toLowerCase())).size
+
+  return {
+    mine: { reviewed: mineDocs.length, accounts: accountsCount(mineDocs), completed: mineCompleted.length, trend: buildTrend(mineDocs, trendArg) },
+    team: {
+      reviewed: teamDocs.length,
+      accounts: accountsCount(teamDocs),
+      completed: teamCompleted.length,
+      activeReviewers: activeQA,
+      avgReviewedPerPerson: activeQA ? Math.round((teamDocs.length / activeQA) * 10) / 10 : 0,
+      leaderboard: leaderboard(teamDocs, 'qaAgent'),
+    },
+    radar: buildYouVsTeamRadar(
+      ['Volume', 'Completion Rate'],
+      [mineDocs.length, mineDocs.length ? (mineCompleted.length / mineDocs.length) * 100 : 0],
+      [activeQA ? teamDocs.length / activeQA : 0, teamDocs.length ? (teamCompleted.length / teamDocs.length) * 100 : 0],
+    ),
   }
 }
 
@@ -404,7 +409,7 @@ const CSV_HEADERS = [
   'Days To Complete',
 ]
 
-// A CSV of the underlying submissions the current range/filters resolve to — not the aggregated
+// A CSV of the underlying submissions the current range/filters resolve to, not the aggregated
 // breakdowns/leaderboards exports.get builds on top of them. Same date-window resolution
 // (buildDateFilter: named range, or startDate+endDate overriding it) so an export always matches
 // whatever the charts are currently showing. Role scoping mirrors exports.get's own raw `docs`

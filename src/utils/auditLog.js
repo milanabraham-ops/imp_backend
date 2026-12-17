@@ -3,7 +3,7 @@ const Submission = require('../models/Submission')
 const logger = require('./logger')
 
 // Fire-and-forget, same pattern as the rest of the app's side effects (Sheet sync, Chat
-// notifications) — an audit entry failing to save should never block or fail the actual request.
+// notifications). An audit entry failing to save should never block or fail the actual request.
 function logAction({ actor, action, targetType, targetId, targetLabel, summary, changes }) {
   AuditLog.create({
     actorId: actor?._id || null,
@@ -17,7 +17,7 @@ function logAction({ actor, action, targetType, targetId, targetLabel, summary, 
     changes: changes || [],
   }).catch((err) => logger.error({ err, action, targetType, targetId }, 'Failed to write audit log entry'))
 
-  // The audit log itself gets pruned after its retention window — this standing snapshot on the
+  // The audit log itself gets pruned after its retention window. This standing snapshot on the
   // submission is what survives that, so "who last touched this, and when" is never lost.
   if (targetType === 'Submission' && targetId) {
     Submission.updateOne(

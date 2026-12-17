@@ -32,9 +32,10 @@ const qaChecklistItemSchema = new Schema(
 )
 
 // Test feature (see checkpoint tag `checkpoint-before-phone-sheet-v2`), structured phone/device
-// info uploaded from the paired CSV/XLSX template (see submissionController's uploadPhoneSheet)
-// and shown read-only in the app. Deliberately flat/free-text per field rather than enums, this
-// is real-world installer-entered data, not a dropdown-driven app field.
+// info uploaded from the paired CSV/XLSX template (see submissionController's uploadPhoneSheet).
+// Shown editable in the app (plain inputs over the parsed rows) rather than read-only, since this
+// is real-world installer-entered data a reviewer frequently needs to correct, not a dropdown-
+// driven app field, the upload is just a time-saving starting point.
 const phoneSheetDeviceSchema = new Schema(
   {
     deviceMake: { type: String, default: '' },
@@ -59,6 +60,10 @@ const phoneSheetAgentSchema = new Schema(
     extension: { type: String, default: '' },
     hotDeskingUser: { type: Boolean, default: false },
     faxAccess: { type: Boolean, default: false },
+    // Free text (the sheet's own group label, e.g. "Front Desk"), not a reference to the wizard's
+    // own Ring Groups below, those are configured independently, this is just what the sheet said.
+    ringGroup: { type: String, default: '' },
+    svm: { type: Boolean, default: false },
   },
   { _id: true },
 )
@@ -175,6 +180,12 @@ const submissionSchema = new Schema(
     callFlow: { type: String, default: '' },
     afterHoursPhoneTree: { type: String, default: '' },
     afterHoursCondition: { type: String, default: '' },
+    // Lunch/holiday exceptions, kept separate from callFlow (its own column on the phone sheet's
+    // Call Flow tab, see submissionController's uploadPhoneSheet) rather than folded in.
+    // additionalPhoneTree has no sheet counterpart (the sheet's column is free text, not a phone-
+    // tree type) and is never autofilled, same as phoneTree/afterHoursPhoneTree above.
+    additionalPhoneTree: { type: String, default: '' },
+    additionalCallFlow: { type: String, default: '' },
 
     // Step 4, Audio
     audioLanguage: { type: String, default: '' },
@@ -300,6 +311,15 @@ const submissionSchema = new Schema(
     // ForwardingNumbersPage.jsx, which only lists submissions where this is true) before anyone's
     // actually confirmed it needs that setup; flipped on later once it's actually needed.
     forwardingNumberRequired: { type: Boolean, default: false },
+
+    // App-only, manually entered reference numbers for this account. The main number is
+    // reference-only; the forward number is also appended to forwardingNumbers above when a pair
+    // is added (see ForwardingNumbersField.jsx's confirmAdd), since that's the one that actually
+    // needs to ring. Kept here too so whoever hands this account over to the POC can mention both
+    // in one place, see usePipelineActions.js's startHandover. Each entry links a main number with
+    // its forward number (entered together), not two independent lists, so there's no _id on the
+    // pair itself beyond the array index.
+    numberPairs: { type: [{ main: { type: String, default: '' }, forward: { type: String, default: '' }, _id: false }], default: [] },
 
     // App-only, a standing snapshot of the most recent audit-log entry for this submission
     // (see utils/auditLog.js), kept in sync with every logged action. The full audit log is

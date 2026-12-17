@@ -1,10 +1,10 @@
 const mongoose = require('mongoose')
 const { getBucket } = require('../config/gridfs')
-const { getClient: getDriveClient } = require('../config/googleDrive')
-const { uploadToDrive, isConfigured: isDriveConfigured } = require('../services/driveUpload')
+const { getClient: getDriveClient, hasCredentials: hasDriveCredentials } = require('../config/googleDrive')
+const { uploadToDrive } = require('../services/driveUpload')
 const { sanitizeFilename } = require('../utils/safeFilename')
 
-// Drive is the primary store for audio uploads — GridFS is only used when Drive isn't
+// Drive is the primary store for audio uploads, GridFS is only used when Drive isn't
 // configured at all (local/dev without a service account, or no folder set yet in Settings).
 // uploadToDrive() itself returns null in exactly that case; anything else it does (a thrown
 // error) means Drive IS configured but the upload failed, which should surface as an error
@@ -15,7 +15,8 @@ exports.upload = async (req, res, next) => {
   const filename = sanitizeFilename(req.file.originalname)
 
   try {
-    const drive = await uploadToDrive(req.file.buffer, filename, req.file.mimetype, req.body.practiceName, req.body.locationName)
+    const isTestData = Boolean(req.user.isTestAccount || req.user.betaMode)
+    const drive = await uploadToDrive(req.file.buffer, filename, req.file.mimetype, req.body.practiceName, req.body.locationName, isTestData)
     if (drive) {
       return res.status(201).json({
         driveFileId: drive.fileId,
@@ -53,7 +54,7 @@ exports.upload = async (req, res, next) => {
   }
 }
 
-// GridFS-only — used solely to serve files uploaded through the dev fallback path above.
+// GridFS-only, used solely to serve files uploaded through the dev fallback path above.
 // Drive-stored files are linked directly via their own driveUrl instead of going through here.
 exports.stream = async (req, res, next) => {
   const { id } = req.params
@@ -76,7 +77,7 @@ exports.stream = async (req, res, next) => {
   }
 }
 
-// Accepts either a GridFS ObjectId (dev-fallback files) or a Drive file id (everything else) —
+// Accepts either a GridFS ObjectId (dev-fallback files) or a Drive file id (everything else),
 // the two id formats never collide, so which store to delete from is unambiguous.
 exports.remove = async (req, res, next) => {
   const { id } = req.params
@@ -87,7 +88,9 @@ exports.remove = async (req, res, next) => {
       return res.status(204).end()
     }
 
-    if (!(await isDriveConfigured())) return res.status(400).json({ error: 'Invalid file id' })
+    // Deleting by the file's own id needs only the service-account credentials, not either root
+    // folder id (production or Beta), the file's parent folder doesn't matter here.
+    if (!hasDriveCredentials()) return res.status(400).json({ error: 'Invalid file id' })
     await getDriveClient().files.delete({ fileId: id, supportsAllDrives: true })
     res.status(204).end()
   } catch (err) {

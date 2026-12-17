@@ -5,11 +5,10 @@ const User = require('../models/User')
 const AuditLog = require('../models/AuditLog')
 const AuditLogArchive = require('../models/AuditLogArchive')
 const { getBucket } = require('../config/gridfs')
-const { getClient: getDriveClient } = require('../config/googleDrive')
-const { isConfigured: isDriveConfigured } = require('../services/driveUpload')
+const { getClient: getDriveClient, hasCredentials: hasDriveCredentials } = require('../config/googleDrive')
 const { deleteSubmissionRow } = require('../services/sheetSync')
 
-// Every place a submission can hold an uploaded audio file — the three top-level welcome/AHVM/BHVM
+// Every place a submission can hold an uploaded audio file: the three top-level welcome/AHVM/BHVM
 // files, plus each ring group's own on-hold and exit-queue files (exit/dq/qo, each with its own).
 function fileRefsOf(submission) {
   const refs = [submission.welcomeFile, submission.ahvmFile, submission.bhvmFile]
@@ -23,17 +22,19 @@ function fileRefsOf(submission) {
   return refs.filter(Boolean)
 }
 
-// Wipes every account/location produced by test accounts — Mongo, the uploaded audio (GridFS),
+// Wipes every account/location produced by test accounts: Mongo, the uploaded audio (GridFS),
 // the Google Drive backup copies, the corresponding Sheet rows, and every audit log entry a test
-// account's own activity generated (live and archived) — without touching anything created by a
+// account's own activity generated (live and archived), without touching anything created by a
 // real account. Test accounts themselves are untouched so they stay reusable.
 exports.purge = async (req, res, next) => {
   try {
     const submissions = await Submission.find({ isTestData: true })
     const bucket = getBucket()
-    const drive = (await isDriveConfigured()) ? getDriveClient() : null
+    // Deleting by the file's own driveFileId needs only the service-account credentials, not
+    // either root folder id (production or Beta), the file's parent folder doesn't matter here.
+    const drive = hasDriveCredentials() ? getDriveClient() : null
 
-    // Flattened across every submission and run in parallel — same reasoning as the Sheet-row
+    // Flattened across every submission and run in parallel, same reasoning as the Sheet-row
     // deletion right below, which already did this. A purge covering a large batch of test
     // submissions was otherwise waiting on GridFS/Drive round-trips one file at a time.
     const allRefs = submissions.flatMap((s) => fileRefsOf(s))
@@ -64,9 +65,9 @@ exports.purge = async (req, res, next) => {
     const { deletedCount: submissionsDeleted } = await Submission.deleteMany({ isTestData: true })
     const { deletedCount: groupsDeleted } = await Group.deleteMany({ isTestData: true })
 
-    // Unlike pruneOldAuditLogs' retention sweep (which archives everything first — that's real
+    // Unlike pruneOldAuditLogs' retention sweep (which archives everything first, that's real
     // audit trail, kept indefinitely on principle), a test account's own activity log has no
-    // lasting value once its data is gone, so this is a genuine delete, live AND archived — not
+    // lasting value once its data is gone, so this is a genuine delete, live AND archived, not
     // an automatic side effect of that job, a deliberate choice specific to this purge action.
     const testUserIds = await User.find({ isTestAccount: true }).distinct('_id')
     const { deletedCount: auditLogsDeleted } = await AuditLog.deleteMany({ actorId: { $in: testUserIds } })

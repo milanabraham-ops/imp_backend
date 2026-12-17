@@ -2,8 +2,8 @@ const { verifyAccessToken } = require('../utils/jwt')
 const User = require('../models/User')
 
 // Same check as requireAuth, but also accepts the access token via a ?token= query param.
-// Needed specifically for <img src>/<a href> requests (avatar images, fallback audio links) —
-// browsers never attach a custom Authorization header to a plain navigation or image load, so
+// Needed specifically for <img src>/<a href> requests (avatar images, fallback audio links).
+// Browsers never attach a custom Authorization header to a plain navigation or image load, so
 // the header-only version can't protect these two routes. Everywhere else stays header-only.
 module.exports = async function requireAuthStreaming(req, res, next) {
   const header = req.headers.authorization || ''

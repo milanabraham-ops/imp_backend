@@ -10,13 +10,13 @@ function daysBetween(a, b) {
   return Math.max(0, Math.round(days * 10) / 10)
 }
 
-// The implementation work itself is done the moment a location is submitted for QA — the later
+// The implementation work itself is done the moment a location is submitted for QA. The later
 // move to COMPLETED is just the QA reviewer signing off on their own schedule, and doesn't reflect
 // how long the actual setup took. So stamp Completion Date / Time Taken as soon as Configuration
 // Status is first observed at QA (or COMPLETED, in case QA was skipped/missed), not at COMPLETED.
 // `doc.completionDate` doubles as the "already stamped" guard so this only fires once per location.
 // Status casing isn't meaningful (QA / qa / Qa are all the same), hence statusIsOneOf. MongoDB is
-// the source of truth for configurationStatus — the Sheet is write-only storage, never read back.
+// the source of truth for configurationStatus, the Sheet is write-only storage, never read back.
 async function stampCompletionIfNeeded(Submission, docs) {
   const now = new Date()
   const toStamp = docs.filter((doc) => !doc.completionDate && statusIsOneOf(doc.configurationStatus, ['QA', 'COMPLETED']))

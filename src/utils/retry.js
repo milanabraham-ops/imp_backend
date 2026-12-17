@@ -2,7 +2,7 @@ const logger = require('./logger')
 
 // Exponential-backoff retry for a flaky external call. Used for the Sheets/Chat sync calls that
 // used to be single-attempt fire-and-forget (a transient network blip or a momentary 5xx from
-// Google was enough to silently lose the write) — 3 attempts with 500ms/1s/2s backoff turns most
+// Google was enough to silently lose the write). 3 attempts with 500ms/1s/2s backoff turns most
 // of those into a non-issue without the caller needing to know or care.
 async function withRetry(fn, { attempts = 3, baseDelayMs = 500, label = 'operation' } = {}) {
   let lastErr

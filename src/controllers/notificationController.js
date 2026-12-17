@@ -1,7 +1,7 @@
 const Submission = require('../models/Submission')
 const Group = require('../models/Group')
 
-// Minimal-field projection powering NotificationContext's poll (every open tab, every 5s) — the
+// Minimal-field projection powering NotificationContext's poll (every open tab, every 5s). The
 // full submission/group documents it used to fetch (GET /submissions + GET /groups) carry a lot
 // nothing here looks at: serverAccess (encrypted PMS creds), phoneSheetDevices/Agents, full
 // comment text/author, forwardingNumbers, etc. Same role-based scoping as those two endpoints,
@@ -18,7 +18,7 @@ exports.feed = async (req, res, next) => {
     const submissionFilter = isPoc ? { owner: req.user._id, group: null } : {}
     const submissions = await Submission.find(submissionFilter).select(SUBMISSION_FIELDS).lean()
 
-    // Only these roles ever look at groups' mostRecentHandoverAt (see relevantEvents) — skip the
+    // Only these roles ever look at groups' mostRecentHandoverAt (see relevantEvents), skip the
     // extra queries entirely for specialist/qa.
     const wantsGroups = ['poc', 'admin'].includes(req.user.role)
     let groups = []
@@ -37,7 +37,7 @@ exports.feed = async (req, res, next) => {
         byGroup.get(gid).push(loc)
       }
 
-      // Same rollup as groupController.list's mostRecentHandoverAt — recomputed here rather than
+      // Same rollup as groupController.list's mostRecentHandoverAt, recomputed here rather than
       // shared, since that function also does a lot this feed doesn't need (status tiers,
       // specialist/QA rollups, integration fields).
       groups = groupDocs.map((g) => {

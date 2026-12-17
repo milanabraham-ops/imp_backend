@@ -1,6 +1,6 @@
 const PmsDocTemplate = require('../models/PmsDocTemplate')
 
-// Open to anyone authenticated (POC included) — they need this to see the guide for whichever
+// Open to anyone authenticated (POC included), they need this to see the guide for whichever
 // PMS they pick on the form, not just admins.
 exports.get = async (req, res, next) => {
   try {
@@ -11,10 +11,10 @@ exports.get = async (req, res, next) => {
   }
 }
 
-// Admin only. Upsert by name (case-insensitive) — re-adding the same PMS just updates its URL
+// Admin only. Upsert by name (case-insensitive), re-adding the same PMS just updates its URL
 // rather than creating a duplicate entry. `url` is deliberately optional: the integration itself
 // (the PMS name, which also surfaces it as a dropdown suggestion on the form) is often known
-// before its guide doc is actually written — an admin can add the name alone now and come back to
+// before its guide doc is actually written, an admin can add the name alone now and come back to
 // attach the URL once it's ready, rather than being blocked on having it up front.
 exports.upsert = async (req, res, next) => {
   try {

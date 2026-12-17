@@ -1,6 +1,6 @@
 const { Schema, model } = require('mongoose')
 
-// One document per device/browser that's ever logged in — replaces the old single
+// One document per device/browser that's ever logged in, replaces the old single
 // refreshTokenVersion counter that used to live on User. That counter was shared across every
 // device: rotating the refresh token on ONE device (which happens on ~every proactive refresh,
 // not just re-login) bumped the one counter every device's token was checked against, so a second
@@ -13,7 +13,7 @@ const sessionSchema = new Schema(
     userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     tokenVersion: { type: Number, default: 0 },
     // One rotation's worth of grace for reusing the just-rotated-out token (see authController's
-    // refresh handler) — multiple tabs of the same browser share this one session/cookie, so two
+    // refresh handler), multiple tabs of the same browser share this one session/cookie, so two
     // tabs refreshing within moments of each other (a backgrounded tab's delayed timer firing right
     // as another tab also refreshes, or simply both tabs' independent proactive timers landing
     // close together) is an ordinary race, not a stolen/replayed token. Null outside that window.

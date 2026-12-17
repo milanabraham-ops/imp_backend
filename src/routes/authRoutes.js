@@ -10,7 +10,7 @@ router.post('/login', authRateLimit, validateBody(loginSchema), ctrl.login)
 router.post('/google', authRateLimit, ctrl.google)
 router.post('/forgot-password', authRateLimit, validateBody(forgotPasswordSchema), ctrl.forgotPassword)
 router.post('/reset-password', authRateLimit, validateBody(resetPasswordSchema), ctrl.resetPassword)
-// Both rely on the refresh cookie as their actual credential — CSRF-protected via the
+// Both rely on the refresh cookie as their actual credential, CSRF-protected via the
 // double-submit check instead of requireAuth, since the access token may already be expired by
 // the time either of these is called (that's the normal case for refresh, and a valid reason to
 // still allow logout).

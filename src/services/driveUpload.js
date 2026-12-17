@@ -2,7 +2,7 @@ const { Readable } = require('stream')
 const { getClient, hasCredentials } = require('../config/googleDrive')
 const Settings = require('../models/Settings')
 
-// Keyed by rootFolderId as well as name — an admin can repoint GOOGLE_DRIVE_FOLDER_ID (now
+// Keyed by rootFolderId as well as name. An admin can repoint GOOGLE_DRIVE_FOLDER_ID (now
 // Settings.googleDriveFolderId) to a different drive at any time, and a folder id resolved
 // under the OLD root would be meaningless (or belong to a different folder entirely) under a
 // new one. clearFolderCache() below is also called whenever the setting changes, as a second
@@ -14,16 +14,18 @@ function clearFolderCache() {
   folderIdCache.clear()
 }
 
-async function getRootFolderId() {
+// isTestData routes to the separate Beta Drive folder (see Settings.googleDriveBetaFolderId's
+// comment) instead of the real one, a Beta-tagged upload can never land in the real client Drive.
+async function getRootFolderId(isTestData = false) {
   const settings = await Settings.getSettings()
-  return settings.googleDriveFolderId || ''
+  return (isTestData ? settings.googleDriveBetaFolderId : settings.googleDriveFolderId) || ''
 }
 
 // True only once both the service-account credentials AND an admin-configured Drive folder are
-// in place — either alone isn't enough to actually upload anything.
-async function isConfigured() {
+// in place, either alone isn't enough to actually upload anything.
+async function isConfigured(isTestData = false) {
   if (!hasCredentials()) return false
-  return Boolean(await getRootFolderId())
+  return Boolean(await getRootFolderId(isTestData))
 }
 
 function escapeForQuery(value) {
@@ -61,7 +63,7 @@ async function getOrCreateSubfolder(drive, rootFolderId, parentId, name) {
 
 // Folder layout: a single-location practice gets just ONE folder (named for the client/account)
 // with audio uploaded directly into it. A multi-location group gets that same client folder acting
-// as the group folder, with one subfolder per location inside it — the extra nesting only exists
+// as the group folder, with one subfolder per location inside it. The extra nesting only exists
 // when there's actually more than one location to keep separate. locationName is only passed by
 // the frontend when the submission belongs to a group, so its absence is exactly the signal for
 // "single location, don't nest."
@@ -86,8 +88,8 @@ async function getOrCreateLocationFolder(drive, rootFolderId, clientName, locati
   return locationFolderId
 }
 
-async function uploadToDrive(buffer, filename, mimeType, practiceName, locationName) {
-  const rootFolderId = await getRootFolderId()
+async function uploadToDrive(buffer, filename, mimeType, practiceName, locationName, isTestData = false) {
+  const rootFolderId = await getRootFolderId(isTestData)
   if (!hasCredentials() || !rootFolderId) return null
 
   const drive = getClient()
@@ -123,7 +125,7 @@ async function getOrCreateAvatarsFolder(drive, rootFolderId) {
   return folderId
 }
 
-// Profile pictures get their own flat folder, separate from the per-client/location layout —
+// Profile pictures get their own flat folder, separate from the per-client/location layout,
 // there's no practice/location context for an avatar, just the account uploading it.
 async function uploadAvatarToDrive(buffer, filename, mimeType) {
   const rootFolderId = await getRootFolderId()

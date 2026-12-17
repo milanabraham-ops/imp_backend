@@ -3,7 +3,7 @@ const User = require('../models/User')
 const Session = require('../models/Session')
 const { logAction } = require('../utils/auditLog')
 
-const ROLES = ['poc', 'specialist', 'qa', 'admin']
+const ROLES = ['poc', 'specialist', 'admin']
 // Every admin-created account starts with this same password (not one the admin picks), the
 // account is forced to change it on first login (see mustChangePassword), so there's no real
 // value in the admin choosing a one-off temporary password each time.
@@ -46,7 +46,7 @@ exports.listUsers = async (req, res, next) => {
 
 exports.createUser = async (req, res, next) => {
   try {
-    const { name, email, role, isTestAccount, chatUserId } = req.body
+    const { name, email, role, chatUserId } = req.body
     if (!name || !email) {
       return res.status(400).json({ error: 'Name and email are required' })
     }
@@ -68,7 +68,6 @@ exports.createUser = async (req, res, next) => {
       authProvider: 'local',
       role: role || 'poc',
       mustChangePassword: true,
-      isTestAccount: Boolean(isTestAccount),
       chatUserId: (chatUserId || '').trim(),
     })
 
@@ -88,7 +87,7 @@ exports.createUser = async (req, res, next) => {
   }
 }
 
-// Revokes access by deleting the account outright — they can no longer log in. Their historical
+// Revokes access by deleting the account outright, they can no longer log in. Their historical
 // submissions/tracking-field entries (owner, implementationSpecialist, qaAgent, poc are all
 // free text or a dangling ref, never cascade-deleted) stay in place as a record of past work.
 exports.removeUser = async (req, res, next) => {
@@ -101,7 +100,7 @@ exports.removeUser = async (req, res, next) => {
     if (!user) return res.status(404).json({ error: 'User not found' })
     res.status(204).end()
 
-    // Tidiness, not correctness — refresh() already rejects any orphaned session once
+    // Tidiness, not correctness. refresh() already rejects any orphaned session once
     // User.findById(session.userId) comes back empty, this just clears them out rather than
     // leaving dead rows behind.
     Session.deleteMany({ userId: user._id }).catch((err) => req.log.error({ err, userId: user._id }, 'Failed to clean up sessions for deleted user'))
@@ -133,7 +132,7 @@ exports.updateRole = async (req, res, next) => {
     if (!prevUser) return res.status(404).json({ error: 'User not found' })
     const prevRole = prevUser.role
 
-    const user = await User.findByIdAndUpdate(req.params.id, { role }, { new: true })
+    const user = await User.findByIdAndUpdate(req.params.id, { role }, { returnDocument: 'after' })
     res.json(toPublicUser(user))
 
     if (prevRole !== user.role) {
@@ -153,10 +152,10 @@ exports.updateRole = async (req, res, next) => {
 }
 
 // The only recourse today if someone forgets their password after already completing
-// mustChangePassword was deleting and recreating the account — orphaning every free-text/owner
+// mustChangePassword was deleting and recreating the account, orphaning every free-text/owner
 // reference to their old name. This resets them straight back to the same forced-change flow a
 // brand-new account goes through, without touching anything else. Not available for a Google
-// Sign-In account — there's no passwordHash to reset, they don't authenticate with a password at
+// Sign-In account, there's no passwordHash to reset, they don't authenticate with a password at
 // all. Revoking every session for the account ends all of them immediately, same as a real
 // password change would (see authController.changePassword).
 exports.resetPassword = async (req, res, next) => {
@@ -189,12 +188,12 @@ exports.resetPassword = async (req, res, next) => {
 }
 
 // The Chat mention ID has no source of truth inside this app to look it up from (unlike role,
-// name, email) — it's only findable externally (Directory API, People API, or capturing it from
+// name, email). It's only findable externally (Directory API, People API, or capturing it from
 // a browser network request), so this just records whatever the admin already tracked down.
 exports.updateChatUserId = async (req, res, next) => {
   try {
     const chatUserId = (req.body.chatUserId || '').trim()
-    const user = await User.findByIdAndUpdate(req.params.id, { chatUserId }, { new: true })
+    const user = await User.findByIdAndUpdate(req.params.id, { chatUserId }, { returnDocument: 'after' })
     if (!user) return res.status(404).json({ error: 'User not found' })
     res.json(toPublicUser(user))
   } catch (err) {

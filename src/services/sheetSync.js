@@ -1,6 +1,7 @@
 const { getClient, getSheetMeta, isConfigured } = require('../config/googleSheets')
 const { withRetry } = require('../utils/retry')
 const Submission = require('../models/Submission')
+const Settings = require('../models/Settings')
 const logger = require('../utils/logger')
 const {
   HEADER_ROW,
@@ -28,6 +29,19 @@ function columnLetter(n) {
   return s
 }
 
+// Which spreadsheet a given write belongs to: the real backup Sheet (env var, unchanged), or the
+// separate Beta one (Settings-managed, see Settings.googleSheetsBetaSpreadsheetId's comment) when
+// the submission/group being synced is Beta-tagged. Every function below resolves this per-call
+// from whatever it was actually passed, rather than always reading the production env var, so a
+// Beta-tagged write can never land in the real Sheet.
+async function resolveSpreadsheetId(isTestData) {
+  if (isTestData) {
+    const settings = await Settings.getSettings()
+    return (settings.googleSheetsBetaSpreadsheetId || '').trim()
+  }
+  return (process.env.GOOGLE_SHEETS_SPREADSHEET_ID || '').trim()
+}
+
 async function ensureColumnCount(sheets, spreadsheetId, meta, minColumns) {
   if (meta.columnCount >= minColumns) return
   await sheets.spreadsheets.batchUpdate({
@@ -46,10 +60,12 @@ async function ensureColumnCount(sheets, spreadsheetId, meta, minColumns) {
   meta.columnCount = minColumns
 }
 
-async function ensureHeaderRow() {
-  if (!isConfigured()) return
+// Called once at startup for each configured spreadsheet (see server.js). isTestData=true
+// targets the Beta sheet instead of production.
+async function ensureHeaderRow(isTestData = false) {
+  const spreadsheetId = await resolveSpreadsheetId(isTestData)
+  if (!isConfigured(spreadsheetId)) return
 
-  const spreadsheetId = process.env.GOOGLE_SHEETS_SPREADSHEET_ID
   const sheets = getClient()
   const meta = await getSheetMeta(sheets, spreadsheetId)
   await ensureColumnCount(sheets, spreadsheetId, meta, HEADER_ROW.length)
@@ -75,9 +91,9 @@ async function ensureHeaderRow() {
 }
 
 async function appendSubmissionRow(submission) {
-  if (!isConfigured()) return
+  const spreadsheetId = await resolveSpreadsheetId(submission.isTestData)
+  if (!isConfigured(spreadsheetId)) return
 
-  const spreadsheetId = process.env.GOOGLE_SHEETS_SPREADSHEET_ID
   const sheets = getClient()
   const meta = await getSheetMeta(sheets, spreadsheetId)
   await ensureColumnCount(sheets, spreadsheetId, meta, HEADER_ROW.length)
@@ -121,9 +137,9 @@ async function findRowNumber(sheets, spreadsheetId, meta, submission) {
 }
 
 async function updateSubmissionRow(submission) {
-  if (!isConfigured()) return
+  const spreadsheetId = await resolveSpreadsheetId(submission.isTestData)
+  if (!isConfigured(spreadsheetId)) return
 
-  const spreadsheetId = process.env.GOOGLE_SHEETS_SPREADSHEET_ID
   const sheets = getClient()
   const meta = await getSheetMeta(sheets, spreadsheetId)
   await ensureColumnCount(sheets, spreadsheetId, meta, HEADER_ROW.length)
@@ -153,9 +169,9 @@ async function updateSubmissionRow(submission) {
 }
 
 async function deleteSubmissionRow(submission) {
-  if (!isConfigured()) return
+  const spreadsheetId = await resolveSpreadsheetId(submission.isTestData)
+  if (!isConfigured(spreadsheetId)) return
 
-  const spreadsheetId = process.env.GOOGLE_SHEETS_SPREADSHEET_ID
   const sheets = getClient()
   const meta = await getSheetMeta(sheets, spreadsheetId)
 
@@ -183,16 +199,17 @@ const MANUAL_FIELD_COLUMN_INDEX = {
 }
 
 // Account Onboarded / Configuration Status / Implementation Specialist are normally manual columns
-// the implementation team fills in by hand directly in the sheet — but the app itself is now also a
+// the implementation team fills in by hand directly in the sheet, but the app itself is now also a
 // valid way to set them (via the specialist/QA queues, or account-onboarded inheritance for grouped
 // locations), so those writes need to land in the sheet cell too, not just Mongo. Otherwise the next
 // read prefers the sheet's still-blank value and silently reverts the app's own change.
 async function setManualField(submission, field, value) {
-  if (!isConfigured()) return
   const columnIndex = MANUAL_FIELD_COLUMN_INDEX[field]
   if (columnIndex === undefined) return
 
-  const spreadsheetId = process.env.GOOGLE_SHEETS_SPREADSHEET_ID
+  const spreadsheetId = await resolveSpreadsheetId(submission.isTestData)
+  if (!isConfigured(spreadsheetId)) return
+
   const sheets = getClient()
   const meta = await getSheetMeta(sheets, spreadsheetId)
 
@@ -210,12 +227,12 @@ async function setManualField(submission, field, value) {
 const setAccountOnboarded = (submission, value) => setManualField(submission, 'accountOnboarded', value)
 
 // Completion Date and Time Taken to Complete Setup are normally manual columns, but once
-// Configuration Status is first observed as COMPLETED the app fills these in automatically —
+// Configuration Status is first observed as COMPLETED the app fills these in automatically:
 // the exact moment it noticed, and how many days that took from the location's own Timestamp.
 async function setCompletionInfo(submission, completionDate, daysTaken) {
-  if (!isConfigured()) return
+  const spreadsheetId = await resolveSpreadsheetId(submission.isTestData)
+  if (!isConfigured(spreadsheetId)) return
 
-  const spreadsheetId = process.env.GOOGLE_SHEETS_SPREADSHEET_ID
   const sheets = getClient()
   const meta = await getSheetMeta(sheets, spreadsheetId)
 
@@ -240,7 +257,7 @@ async function setCompletionInfo(submission, completionDate, daysTaken) {
   })
 }
 
-// Best-effort — recording that a sync failed/recovered should never itself throw or block the
+// Best-effort. Recording that a sync failed/recovered should never itself throw or block the
 // caller, so every failure here is swallowed (logged) rather than propagated.
 async function recordSyncIssue(submissionId, service, message) {
   try {
@@ -263,7 +280,7 @@ async function clearSyncIssue(submissionId, service) {
 }
 
 // Wraps a submission-taking sync function with retry (3 attempts, exponential backoff) plus
-// persisting/clearing a 'sheets' syncIssues entry on that submission — every existing caller
+// persisting/clearing a 'sheets' syncIssues entry on that submission, every existing caller
 // still just gets a resolved promise on success or a thrown error after retries are exhausted
 // (same as before), so nothing downstream needs to change, but a transient failure now survives
 // 3 attempts instead of 1, and if it still fails, that fact is visible on the submission itself

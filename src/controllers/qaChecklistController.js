@@ -1,6 +1,6 @@
 const QaChecklistTemplate = require('../models/QaChecklistTemplate')
 
-// The shared base items plus whichever personal items belong to this specific user — never
+// The shared base items plus whichever personal items belong to this specific user, never
 // another agent's personal additions.
 function visibleItems(template, userId) {
   const personal = template.personalItems.filter((i) => String(i.addedBy) === String(userId)).map((i) => i.text)
@@ -10,7 +10,7 @@ function visibleItems(template, userId) {
 exports.get = async (req, res, next) => {
   try {
     const template = await QaChecklistTemplate.getTemplate()
-    // baseItems is exposed separately so the frontend can tell a shared default (not removable —
+    // baseItems is exposed separately so the frontend can tell a shared default (not removable,
     // it's the same checklist for everyone) apart from something this agent added themselves.
     res.json({ items: visibleItems(template, req.user._id), baseItems: template.items })
   } catch (err) {
@@ -18,8 +18,8 @@ exports.get = async (req, res, next) => {
   }
 }
 
-// QA/admin only — adding an item is personal to the agent adding it; it only shows up on that
-// agent's own future reviews, not on every other QA member's checklist.
+// Specialist/admin only. Adding an item is personal to the agent adding it; it only shows up
+// on that agent's own future reviews, not on every other team member's checklist.
 exports.addItem = async (req, res, next) => {
   try {
     const name = (req.body.item || '').trim()
@@ -37,7 +37,7 @@ exports.addItem = async (req, res, next) => {
   }
 }
 
-// QA/admin only, and only ever the requester's own personal item — a shared base item was never
+// Specialist/admin only, and only ever the requester's own personal item. A shared base item was never
 // addable through here either, so there's nothing to remove there (that's the same checklist for
 // everyone, not something one agent should be able to take away from the rest). Case-insensitive
 // match on text, same as the duplicate check in addItem, since that's the only handle the
@@ -58,7 +58,7 @@ exports.removeItem = async (req, res, next) => {
   }
 }
 
-// Admin only — unlike a personal item, this shows up on every QA agent's checklist. Previously
+// Admin only. Unlike a personal item, this shows up on every QA agent's checklist. Previously
 // only editable by changing the BASE_ITEMS constant and redeploying; this is the same list, just
 // reachable from Settings instead of a code change.
 exports.addBaseItem = async (req, res, next) => {

@@ -14,7 +14,7 @@ function getRefreshSecret() {
   return secret
 }
 
-// Algorithm is pinned on both sign and verify — jsonwebtoken defaults to HS256 either way, but
+// Algorithm is pinned on both sign and verify. jsonwebtoken defaults to HS256 either way, but
 // pinning explicitly on verify prevents an algorithm-confusion attack if that default ever
 // changes upstream, and makes the intent unambiguous here.
 const ALGORITHM = 'HS256'
@@ -31,7 +31,7 @@ function verifyAccessToken(token) {
 }
 
 // The refresh token embeds which Session document it belongs to (`sid`) plus that session's own
-// tokenVersion — not a version on the user, so rotating this one device's token can never affect
+// tokenVersion, not a version on the user, so rotating this one device's token can never affect
 // any other device's session (see models/Session.js). No email/name here either way, since a
 // refresh token is never used to identify the user for anything other than minting a fresh access
 // token.
