@@ -44,7 +44,7 @@ exports.create = async (req, res, next) => {
     // question, not an announcement, since staff there need to actually say yes before this gets
     // worked, and the POC already edited this to say whatever they want.
     if (message) {
-      postToPocGroup(message, request.isTestData).catch((err) =>
+      postToPocGroup(message, request.isTestData, request._id).catch((err) =>
         req.log.error({ err, requestId: request._id }, 'Failed to post onboarding request to Chat'),
       )
     }
@@ -108,6 +108,22 @@ exports.update = async (req, res, next) => {
       targetLabel: request.accountName || 'Untitled account',
       summary: buildUpdateSummary(before, request),
     })
+
+    // System-generated, same thread as the POC's own original request message (see exports.create,
+    // threadKey = request._id), so the whole lifecycle of one request reads as a single
+    // conversation. Only fires on the actual transition into Completed, not a re-save that happens
+    // to already be Completed (e.g. an unrelated field edit).
+    if (before.status !== 'Completed' && request.status === 'Completed') {
+      request
+        .populate('owner', 'chatUserId')
+        .then((populated) => {
+          const chatUserId = populated.owner?.chatUserId
+          const mention = chatUserId ? `<users/${chatUserId}>` : '<users/all>'
+          const label = request.accountName || 'Untitled account'
+          return postToPocGroup(`${mention} *${label}* onboarding is complete.`, request.isTestData, request._id)
+        })
+        .catch((err) => req.log.error({ err, requestId: request._id }, 'Failed to post onboarding completion to Chat'))
+    }
   } catch (err) {
     if (err.name === 'CastError') return res.status(400).json({ error: 'Invalid request id' })
     next(err)

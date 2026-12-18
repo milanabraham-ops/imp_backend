@@ -28,16 +28,21 @@ function parseCustomRange(query) {
 // Shared by exports.get and exports.exportCsv so the CSV export's underlying data always matches
 // exactly what the charts were built from. A named range (week/month/quarter/year/all) unless a
 // full startDate+endDate pair is given, in which case it overrides the named range entirely.
+//
+// Same ?scope=beta convention as submissionController.list: anything but 'beta' excludes
+// isTestData submissions, so a beta-mode account's test submissions never inflate the real
+// Stats Overview numbers (and vice versa, they're never silently mixed).
 function buildDateFilter(req) {
   const range = ['week', 'month', 'quarter', 'year'].includes(req.query.range) ? req.query.range : 'all'
   const custom = parseCustomRange(req.query)
-  const filter = custom
+  const dateFilter = custom
     ? { createdAt: { $gte: custom.start, $lte: custom.end } }
     : (() => {
         const start = rangeStart(range)
         return start ? { createdAt: { $gte: start } } : {}
       })()
-  return { range, custom, filter }
+  const scopeFilter = req.query.scope === 'beta' ? { isTestData: true } : { isTestData: { $ne: true } }
+  return { range, custom, filter: { ...dateFilter, ...scopeFilter } }
 }
 
 // What the client should be told was actually applied, 'custom' with the echoed start/end when

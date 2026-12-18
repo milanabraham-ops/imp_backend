@@ -14,8 +14,12 @@ const SUBMISSION_FIELDS =
 exports.feed = async (req, res, next) => {
   try {
     const isPoc = req.user.role === 'poc'
+    // Same ?scope=beta convention as submissionController.list/groupController.list, a beta-mode
+    // account's test submissions/groups must never surface in the real notification feed, and
+    // vice versa.
+    const scopeFilter = req.query.scope === 'beta' ? { isTestData: true } : { isTestData: { $ne: true } }
 
-    const submissionFilter = isPoc ? { owner: req.user._id, group: null } : {}
+    const submissionFilter = isPoc ? { owner: req.user._id, group: null, ...scopeFilter } : scopeFilter
     const submissions = await Submission.find(submissionFilter).select(SUBMISSION_FIELDS).lean()
 
     // Only these roles ever look at groups' mostRecentHandoverAt (see relevantEvents), skip the
@@ -23,8 +27,10 @@ exports.feed = async (req, res, next) => {
     const wantsGroups = ['poc', 'admin'].includes(req.user.role)
     let groups = []
     if (wantsGroups) {
-      const groupFilter = isPoc ? { owner: req.user._id } : {}
-      const locationFilter = isPoc ? { owner: req.user._id, group: { $ne: null } } : { group: { $ne: null } }
+      const groupFilter = isPoc ? { owner: req.user._id, ...scopeFilter } : scopeFilter
+      const locationFilter = isPoc
+        ? { owner: req.user._id, group: { $ne: null }, ...scopeFilter }
+        : { group: { $ne: null }, ...scopeFilter }
       const [groupDocs, locations] = await Promise.all([
         Group.find(groupFilter).select('clientName').lean(),
         Submission.find(locationFilter).select('group pocHandoverAt').lean(),
